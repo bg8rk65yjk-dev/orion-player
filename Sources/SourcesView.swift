@@ -421,7 +421,7 @@ struct SourceBrowserView: View {
     }
 
     private func placeholderSource(url: URL) -> StreamSource {
-        StreamSource(stream: StreamItem(name: nil, title: nil, description: nil, url: url.absoluteString, infoHash: nil, fileIdx: nil, behaviorHints: nil), addonName: source.name)
+        StreamSource(addonName: source.name, stream: StreamItem(name: nil, title: nil, description: nil, url: url.absoluteString, infoHash: nil, fileIdx: nil, behaviorHints: nil))
     }
 
     private func play(_ entry: RemoteEntry, info: ScrapedInfo?) {

@@ -73,8 +73,8 @@ enum DanmakuService {
             queries.append(URLQueryItem(name: "episode", value: String(episode)))
         }
 
-        let request = try request(path: "/api/v2/search/episodes", query: queries)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let searchRequest = try request(path: "/api/v2/search/episodes", query: queries)
+        let (data, response) = try await URLSession.shared.data(for: searchRequest)
         guard let http = response as? HTTPURLResponse else { throw DanmakuError.network }
         guard (200...299).contains(http.statusCode) else { throw DanmakuError.rejected(http.statusCode) }
 

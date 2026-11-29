@@ -217,7 +217,6 @@ final class EmbyClient {
         struct Item: Decodable {
             let Id: String
             let Name: String?
-            let Type: String?
             let IsFolder: Bool?
             let Overview: String?
             let ProductionYear: Int?
