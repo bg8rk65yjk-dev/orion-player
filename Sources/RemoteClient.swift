@@ -312,12 +312,15 @@ final class EmbyClient {
             if folderOnly && !isFolder { return nil }
 
             var imageURL: URL?
-            if let tag = item.ImageTags?["Primary"] {
-                var components = URLComponents(string: source.baseURL)
-                let basePath = components?.percentEncodedPath ?? ""
-                let sub = "Items/\(item.Id)/Images/Primary?maxHeight=360&tag=\(tag)&api_key=\(token)"
-                components?.percentEncodedPath = encodePath((basePath.hasSuffix("/") ? basePath : basePath + "/") + sub)
-                imageURL = components?.url
+            if let tag = item.ImageTags?["Primary"], var components = URLComponents(string: source.baseURL) {
+                let basePath = components.percentEncodedPath
+                components.percentEncodedPath = encodePath((basePath.hasSuffix("/") ? basePath : basePath + "/") + "Items/\(item.Id)/Images/Primary")
+                components.queryItems = [
+                    URLQueryItem(name: "maxHeight", value: "360"),
+                    URLQueryItem(name: "tag", value: tag),
+                    URLQueryItem(name: "api_key", value: token)
+                ]
+                imageURL = components.url
             }
 
             var display = item.Name ?? "未命名"
@@ -341,11 +344,14 @@ final class EmbyClient {
 
     func streamURL(itemPath: String) throws -> (URL, [String: String]) {
         let token = cachedToken ?? source.apiKey
-        var components = URLComponents(string: source.baseURL)
-        let basePath = components?.percentEncodedPath ?? ""
-        let sub = "Videos/\(itemID(from: itemPath))/stream?static=true&api_key=\(token)"
-        components?.percentEncodedPath = encodePath((basePath.hasSuffix("/") ? basePath : basePath + "/") + sub)
-        guard let url = components?.url else { throw RemoteError.badURL }
+        guard var components = URLComponents(string: source.baseURL) else { throw RemoteError.badURL }
+        let basePath = components.percentEncodedPath
+        components.percentEncodedPath = encodePath((basePath.hasSuffix("/") ? basePath : basePath + "/") + "Videos/\(itemID(from: itemPath))/stream")
+        components.queryItems = [
+            URLQueryItem(name: "static", value: "true"),
+            URLQueryItem(name: "api_key", value: token)
+        ]
+        guard let url = components.url else { throw RemoteError.badURL }
         return (url, token.isEmpty ? [:] : ["X-Emby-Token": token])
     }
 }

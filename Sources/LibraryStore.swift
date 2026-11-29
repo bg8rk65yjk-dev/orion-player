@@ -88,6 +88,22 @@ final class LibraryStore: ObservableObject {
         entries.first(where: { $0.id == id })?.progressSeconds ?? 0
     }
 
+    func updateRemoteProgress(id: String, name: String, seconds: Double, duration: Double) {
+        if let index = entries.firstIndex(where: { $0.id == id }) {
+            entries[index].progressSeconds = seconds
+            entries[index].durationSeconds = duration
+            entries[index].updatedAt = Date()
+            let updated = entries.remove(at: index)
+            entries.insert(updated, at: 0)
+        } else {
+            entries.insert(
+                LibraryEntry(id: id, type: "remote", name: name, poster: nil, progressSeconds: seconds, durationSeconds: duration, updatedAt: Date()),
+                at: 0
+            )
+        }
+        persist()
+    }
+
     func updateProgress(id: String, seconds: Double, duration: Double) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         entries[index].progressSeconds = seconds

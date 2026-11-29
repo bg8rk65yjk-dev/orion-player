@@ -109,7 +109,7 @@ struct PlayerScreen: View {
         .onDisappear {
             let seconds = finished ? 0 : position
             if seconds > 1, duration > 0 {
-                library.updateProgress(id: contentID, seconds: seconds, duration: duration)
+                library.updateRemoteProgress(id: contentID, name: title, seconds: seconds, duration: duration)
             }
         }
     }
