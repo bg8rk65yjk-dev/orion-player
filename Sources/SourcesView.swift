@@ -11,6 +11,7 @@ struct PlayerPayload: Identifiable {
 struct SourcesView: View {
     @EnvironmentObject private var sourceStore: SourceStore
     @State private var showAdd = false
+    @State private var showGuangyaLogin = false
     @State private var editing: MediaSource?
     @State private var browsing: MediaSource?
 
@@ -54,7 +55,9 @@ struct SourcesView: View {
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
-                                Button("编辑") { editing = source }
+                                if source.kind != .guangya {
+                                    Button("编辑") { editing = source }
+                                }
                                 Button("删除", role: .destructive) { sourceStore.remove(source) }
                             }
                         }
@@ -63,9 +66,14 @@ struct SourcesView: View {
 
                 Section("快捷添加") {
                     Button {
+                        showGuangyaLogin = true
+                    } label: {
+                        Label("光鸭云盘（验证码登录）", systemImage: "cloud.fill")
+                    }
+                    Button {
                         editing = MediaSource(kind: .webdav, name: "光鸭云盘", baseURL: "", isGuangya: true)
                     } label: {
-                        Label("光鸭云盘（WebDAV 预设）", systemImage: "cloud.fill")
+                        Label("光鸭云盘（WebDAV 预设）", systemImage: "externaldrive.connected.to.line.below")
                     }
                     Button {
                         showAdd = true
@@ -82,6 +90,11 @@ struct SourcesView: View {
                     } label: {
                         Image(systemName: "plus")
                     }
+                }
+            }
+            .sheet(isPresented: $showGuangyaLogin) {
+                GuangyaLoginView { created in
+                    sourceStore.add(created)
                 }
             }
             .sheet(isPresented: $showAdd) {
@@ -126,7 +139,7 @@ struct SourceEditor: View {
             Form {
                 Section("类型") {
                     Picker("类型", selection: $draft.kind) {
-                        ForEach(SourceKind.allCases, id: \.self) { kind in
+                        ForEach([SourceKind.webdav, .emby], id: \.self) { kind in
                             Text(kind.label).tag(kind)
                         }
                     }
@@ -253,6 +266,7 @@ struct SourceBrowserView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var scrapeStore: ScrapeStore
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var sourceStore: SourceStore
 
     @State private var path: String = "/"
     @State private var history: [BrowseCrumb] = []
@@ -263,6 +277,7 @@ struct SourceBrowserView: View {
     @State private var matching: RemoteEntry?
     @State private var webdav: WebDAVClient?
     @State private var emby: EmbyClient?
+    @State private var guangya: GuangyaClient?
     @State private var scrapeStatus: String?
     @State private var scraping = false
 
@@ -408,7 +423,7 @@ struct SourceBrowserView: View {
                 path = entry.path
                 Task { await reload() }
             } else if entry.isVideo {
-                play(entry, info: info)
+                Task { await play(entry, info: info) }
             }
         }
         .contextMenu {
@@ -457,7 +472,8 @@ struct SourceBrowserView: View {
         StreamSource(addonName: source.name, stream: StreamItem(name: nil, title: nil, description: nil, url: url.absoluteString, infoHash: nil, fileIdx: nil, behaviorHints: nil))
     }
 
-    private func play(_ entry: RemoteEntry, info: ScrapedInfo?) {
+    @MainActor
+    private func play(_ entry: RemoteEntry, info: ScrapedInfo?) async {
         do {
             var url: URL
             var headers: [String: String] = [:]
@@ -465,6 +481,10 @@ struct SourceBrowserView: View {
                 guard let webdav else { throw RemoteError.badURL }
                 url = try webdav.url(for: entry.path)
                 headers = webdav.authHeaders
+            } else if source.kind == .guangya {
+                guard let guangya else { throw RemoteError.badURL }
+                let fileID = entry.path.replacingOccurrences(of: "gy:", with: "")
+                url = try await guangya.downloadURL(fileID: fileID)
             } else {
                 guard let emby else { throw RemoteError.badURL }
                 let result = try emby.streamURL(itemPath: entry.path)
@@ -490,6 +510,17 @@ struct SourceBrowserView: View {
         switch source.kind {
         case .webdav: webdav = WebDAVClient(source: source)
         case .emby: emby = EmbyClient(source: source)
+        case .guangya:
+            let client = GuangyaClient(source: source)
+            client.onTokenUpdate = { access, refresh in
+                Task { @MainActor in
+                    var updated = source
+                    updated.accessToken = access
+                    updated.refreshToken = refresh
+                    sourceStore.update(updated)
+                }
+            }
+            guangya = client
         }
         await reload()
     }
@@ -502,9 +533,13 @@ struct SourceBrowserView: View {
             var list: [RemoteEntry] = []
             if source.kind == .webdav, let webdav {
                 list = try await webdav.list(path: path)
-            } else if let emby {
+            } else if source.kind == .emby, let emby {
                 let parent: String? = path == "/" ? nil : path
                 list = try await emby.list(parentID: parent)
+            } else if source.kind == .guangya, let guangya {
+                let parent = path == "/" ? "" : path.replacingOccurrences(of: "gy:", with: "")
+                let raw = try await guangya.list(parentID: parent)
+                list = raw.map { RemoteEntry(path: "gy:\($0.fileID)", name: $0.name, isDirectory: $0.isFolder, size: $0.size, imageURL: nil) }
             }
             entries = list
             await autoScrape(list)

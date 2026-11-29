@@ -5,11 +5,13 @@ import Foundation
 enum SourceKind: String, Codable, CaseIterable {
     case webdav
     case emby
+    case guangya
 
     var label: String {
         switch self {
         case .webdav: return "WebDAV"
         case .emby: return "Emby"
+        case .guangya: return "光鸭云盘"
         }
     }
 
@@ -17,6 +19,7 @@ enum SourceKind: String, Codable, CaseIterable {
         switch self {
         case .webdav: return "externaldrive.connected.to.line.below"
         case .emby: return "play.tv"
+        case .guangya: return "cloud.fill"
         }
     }
 }
@@ -30,6 +33,8 @@ struct MediaSource: Codable, Identifiable, Hashable {
     var password: String
     var apiKey: String
     var isGuangya: Bool
+    var accessToken: String? = nil
+    var refreshToken: String? = nil
 
     init(kind: SourceKind, name: String, baseURL: String, username: String = "", password: String = "", apiKey: String = "", isGuangya: Bool = false) {
         self.id = UUID().uuidString

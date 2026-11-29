@@ -13,6 +13,17 @@ enum RemotePlayback {
             )
         }
 
+        if source.kind == .guangya {
+            let client = GuangyaClient(source: source)
+            let fileID = path.replacingOccurrences(of: "gy:", with: "")
+            return PlayerPayload(
+                url: try await client.downloadURL(fileID: fileID),
+                headers: [:],
+                title: title,
+                contentID: "\(source.id)|\(path)"
+            )
+        }
+
         let client = EmbyClient(source: source)
         _ = try await client.ensureSession()
         let result = try client.streamURL(itemPath: path)
