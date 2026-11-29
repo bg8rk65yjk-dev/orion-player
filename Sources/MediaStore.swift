@@ -62,6 +62,7 @@ struct ScrapedInfo: Codable, Hashable {
     var year: String?
     var overview: String?
     var type: String
+    var addedAt: Date? = nil
 
     var posterURL: URL? { poster.flatMap { URL(string: $0) } }
 }
@@ -168,11 +169,38 @@ final class ScrapeStore: ObservableObject {
 
     func set(_ info: ScrapedInfo?, for sourceID: String, path: String) {
         let key = "\(sourceID)|\(path)"
-        if let info {
+        if var info {
+            if info.addedAt == nil { info.addedAt = Date() }
             map[key] = info
         } else {
             map.removeValue(forKey: key)
         }
         persist()
     }
+
+    func remove(sourceID: String, path: String) {
+        map.removeValue(forKey: "\(sourceID)|\(path)")
+        persist()
+    }
+
+    var items: [ScrapedItem] {
+        map.compactMap { key, info in
+            let parts = key.split(separator: "|", maxSplits: 1)
+            guard parts.count == 2 else { return nil }
+            return ScrapedItem(sourceID: String(parts[0]), path: String(parts[1]), info: info)
+        }
+        .sorted { ($0.info.addedAt ?? .distantPast) > ($1.info.addedAt ?? .distantPast) }
+    }
 }
+
+
+struct ScrapedItem: Identifiable {
+    let sourceID: String
+    let path: String
+    let info: ScrapedInfo
+
+    var id: String { "\(sourceID)|\(path)" }
+
+    var isMovie: Bool { info.type == "movie" }
+}
+
