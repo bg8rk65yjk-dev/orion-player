@@ -355,7 +355,7 @@ struct DetailView: View {
                     return items.map { StreamSource(addonName: addonName, stream: $0) }
                 }
             }
-            for result in group {
+            for await result in group {
                 collected.append(contentsOf: result)
             }
         }
