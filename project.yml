@@ -11,8 +11,13 @@ settings:
     SWIFT_VERSION: "5.9"
     ENABLE_BITCODE: NO
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-    MARKETING_VERSION: "1.1.0"
+    MARKETING_VERSION: "1.2.0"
     CURRENT_PROJECT_VERSION: "1"
+
+packages:
+  MPVKit:
+    url: https://github.com/mpvkit/MPVKit.git
+    exactVersion: 1.1.0-n9.0.2
 
 targets:
   OrionPlayer:
@@ -32,11 +37,14 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         SWIFT_STRICT_CONCURRENCY: minimal
         SUPPORTS_MACCATALYST: NO
+    dependencies:
+      - package: MPVKit
+        product: MPVKit
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Orion
-        CFBundleShortVersionString: "1.1.0"
+        CFBundleShortVersionString: "1.2.0"
         CFBundleVersion: "1"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
