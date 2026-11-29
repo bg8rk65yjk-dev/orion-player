@@ -27,10 +27,11 @@ final class GuangyaClient {
     private let accountBase = "https://account.guangyapan.com"
     private let apiBase = "https://api.guangyapan.com"
     private let clientID = "aMe-8VSlkrbQXpUR"
-    private let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+    private let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
     private var accessToken: String
     private var refreshToken: String
+    private var captchaToken: String = ""
     private let deviceID: String
     private let did: String
 
@@ -52,7 +53,7 @@ final class GuangyaClient {
         (0..<count).map { _ in String(format: "%02x", Int.random(in: 0...255)) }.joined()
     }
 
-    private func baseHeaders(account: Bool, authorized: Bool) -> [String: String] {
+    private func baseHeaders(account: Bool) -> [String: String] {
         var headers: [String: String] = [
             "accept": account ? "*/*" : "application/json, text/plain, */*",
             "origin": "https://www.guangyapan.com",
@@ -71,12 +72,29 @@ final class GuangyaClient {
             "x-provider-name": "NONE",
             "x-sdk-version": "9.0.2"
         ]
-        if authorized, !accessToken.isEmpty {
+        if !account, !accessToken.isEmpty {
             headers["authorization"] = "Bearer \(accessToken)"
             headers["did"] = did
             headers["dt"] = "4"
         }
         return headers
+    }
+
+    private func fetchValue(_ json: [String: Any], _ key: String) -> Any? {
+        if let value = json[key] { return value }
+        if let data = json["data"] as? [String: Any], let value = data[key] { return value }
+        return nil
+    }
+
+    private func errorText(_ json: [String: Any], status: Int) -> String {
+        let keys = ["error_description", "error", "msg", "message", "detail"]
+        for key in keys {
+            if let text = json[key] as? String, !text.isEmpty { return text }
+            if let data = json["data"] as? [String: Any], let text = data[key] as? String, !text.isEmpty { return text }
+        }
+        if let code = json["code"] as? Int, code != 0, code != 200 { return "错误码 \(code)" }
+        let raw = String(describing: json)
+        return "HTTP \(status)：\(raw.prefix(220))"
     }
 
     private func post(
@@ -92,7 +110,7 @@ final class GuangyaClient {
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.setValue("00-\(randomHex(16))-\(randomHex(8))-01", forHTTPHeaderField: "traceparent")
-        for (key, value) in baseHeaders(account: account, authorized: !account) {
+        for (key, value) in baseHeaders(account: account) {
             request.setValue(value, forHTTPHeaderField: key)
         }
         for (key, value) in extraHeaders {
@@ -103,7 +121,7 @@ final class GuangyaClient {
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GuangyaError.network }
 
-        if http.statusCode == 401, allowRefresh, !refreshToken.isEmpty {
+        if http.statusCode == 401, allowRefresh, !refreshToken.isEmpty, account == false {
             try await refresh()
             return try await post(url: url, body: body, account: account, extraHeaders: extraHeaders, allowRefresh: false)
         }
@@ -116,18 +134,7 @@ final class GuangyaClient {
             throw GuangyaError.message("登录已失效，请重新用验证码登录")
         }
         if !(200...299).contains(http.statusCode) {
-            let text = (json["msg"] as? String) ?? (json["error_description"] as? String) ?? (json["error"] as? String) ?? "HTTP \(http.statusCode)"
-            throw GuangyaError.message(text)
-        }
-
-        if let code = json["code"] as? Int, code != 0, code != 200 {
-            let text = (json["msg"] as? String) ?? "错误码 \(code)"
-            if text.lowercased().contains("success") == false {
-                throw GuangyaError.message(text)
-            }
-        }
-        if let msg = json["msg"] as? String, !msg.isEmpty, !msg.lowercased().contains("success"), json["code"] != nil {
-            // 有的接口 msg 为中文提示但不代表失败，这里仅在带 code 时才抛
+            throw GuangyaError.message(errorText(json, status: http.statusCode))
         }
         return json
     }
@@ -135,28 +142,41 @@ final class GuangyaClient {
     // MARK: - 登录
 
     func sendCode(phone: String) async throws -> GuangyaSMSSession {
-        let initBody: [String: Any] = [
+        var initHeaders: [String: String] = [:]
+        if !captchaToken.isEmpty { initHeaders["X-Captcha-Token"] = captchaToken }
+
+        var initBody: [String: Any] = [
             "client_id": clientID,
             "action": "POST:/v1/auth/verification",
             "device_id": deviceID,
-            "meta": ["phone_number": phone]
+            "meta": [
+                "username": phone,
+                "phone_number": phone,
+                "VERIFICATION_PHONE": phone
+            ]
         ]
-        let initJSON = try await post(url: "\(accountBase)/v1/shield/captcha/init", body: initBody, account: true)
-        guard let data = initJSON["data"] as? [String: Any],
-              let captcha = data["captcha_token"] as? String, !captcha.isEmpty else {
-            throw GuangyaError.message("获取验证码通道失败：\((initJSON["msg"] as? String) ?? "未知原因")")
-        }
+        if !captchaToken.isEmpty { initBody["captcha_token"] = captchaToken }
 
-        let sendBody: [String: Any] = ["phone_number": phone, "target": "ANY", "client_id": clientID]
+        let initJSON = try await post(
+            url: "\(accountBase)/v1/shield/captcha/init",
+            body: initBody,
+            account: true,
+            extraHeaders: initHeaders
+        )
+
+        guard let captcha = fetchValue(initJSON, "captcha_token") as? String, !captcha.isEmpty else {
+            throw GuangyaError.message("获取验证码通道失败：\(errorText(initJSON, status: 200))")
+        }
+        captchaToken = captcha
+
         let sendJSON = try await post(
             url: "\(accountBase)/v1/auth/verification",
-            body: sendBody,
+            body: ["phone_number": phone, "target": "ANY", "client_id": clientID],
             account: true,
-            extraHeaders: ["x-captcha-token": captcha]
+            extraHeaders: ["X-Captcha-Token": captcha]
         )
-        guard let sent = sendJSON["data"] as? [String: Any],
-              let verificationID = sent["verification_id"] as? String else {
-            throw GuangyaError.message("发送验证码失败：\((sendJSON["msg"] as? String) ?? "未知原因")")
+        guard let verificationID = fetchValue(sendJSON, "verification_id") as? String, !verificationID.isEmpty else {
+            throw GuangyaError.message("发送验证码失败：\(errorText(sendJSON, status: 200))")
         }
         return GuangyaSMSSession(verificationID: verificationID, captchaToken: captcha)
     }
@@ -171,27 +191,28 @@ final class GuangyaClient {
             ],
             account: true
         )
-        guard let verified = verifyJSON["data"] as? [String: Any],
-              let token = verified["verification_token"] as? String else {
-            throw GuangyaError.message("验证码校验失败：\((verifyJSON["msg"] as? String) ?? "验证码不正确")")
+        guard let verificationToken = fetchValue(verifyJSON, "verification_token") as? String, !verificationToken.isEmpty else {
+            throw GuangyaError.message("验证码校验失败：\(errorText(verifyJSON, status: 200))")
         }
+
+        var signHeaders: [String: String] = [:]
+        if !session.captchaToken.isEmpty { signHeaders["X-Captcha-Token"] = session.captchaToken }
 
         let signJSON = try await post(
             url: "\(accountBase)/v1/auth/signin",
             body: [
                 "verification_code": code,
-                "verification_token": token,
+                "verification_token": verificationToken,
                 "username": phone,
                 "client_id": clientID
             ],
             account: true,
-            extraHeaders: ["x-captcha-token": session.captchaToken]
+            extraHeaders: signHeaders
         )
-        guard let payload = signJSON["data"] as? [String: Any],
-              let access = payload["access_token"] as? String, !access.isEmpty else {
-            throw GuangyaError.message("登录失败：\((signJSON["msg"] as? String) ?? "未知原因")")
+        guard let access = fetchValue(signJSON, "access_token") as? String, !access.isEmpty else {
+            throw GuangyaError.message("登录失败：\(errorText(signJSON, status: 200))")
         }
-        let refresh = (payload["refresh_token"] as? String) ?? refreshToken
+        let refresh = (fetchValue(signJSON, "refresh_token") as? String) ?? refreshToken
         accessToken = access
         refreshToken = refresh
         onTokenUpdate?(access, refresh)
@@ -211,12 +232,11 @@ final class GuangyaClient {
             extraHeaders: ["x-action": "401"],
             allowRefresh: false
         )
-        guard let payload = json["data"] as? [String: Any],
-              let access = payload["access_token"] as? String else {
+        guard let access = fetchValue(json, "access_token") as? String, !access.isEmpty else {
             throw GuangyaError.message("刷新登录状态失败")
         }
         accessToken = access
-        if let next = payload["refresh_token"] as? String { refreshToken = next }
+        if let next = fetchValue(json, "refresh_token") as? String { refreshToken = next }
         onTokenUpdate?(accessToken, refreshToken)
     }
 
@@ -229,26 +249,10 @@ final class GuangyaClient {
         let size: Int64?
     }
 
-    private struct ListPayload: Decodable {
-        struct Data: Decodable {
-            struct Item: Decodable {
-                let fileId: String
-                let fileName: String
-                let fileSize: Int64?
-                let resType: Int?
-            }
-            let total: Int?
-            let list: [Item]?
-        }
-        let code: Int?
-        let msg: String?
-        let data: Data?
-    }
-
     func list(parentID: String) async throws -> [Entry] {
         var results: [Entry] = []
         var page = 0
-        while page < 20 {
+        while page < 30 {
             let json = try await post(
                 url: "\(apiBase)/userres/v1/file/get_file_list",
                 body: [
@@ -260,9 +264,12 @@ final class GuangyaClient {
                 ],
                 account: false
             )
-            guard let data = json["data"] as? [String: Any],
-                  let list = data["list"] as? [[String: Any]] else {
-                throw GuangyaError.message("读取目录失败：\((json["msg"] as? String) ?? "未知原因")")
+
+            let payload: [String: Any]
+            if let data = json["data"] as? [String: Any] { payload = data } else { payload = json }
+
+            guard let list = payload["list"] as? [[String: Any]] else {
+                throw GuangyaError.message("读取目录失败：\(errorText(json, status: 200))")
             }
             for item in list {
                 guard let id = item["fileId"] as? String,
@@ -271,7 +278,7 @@ final class GuangyaClient {
                 let size = (item["fileSize"] as? NSNumber)?.int64Value
                 results.append(Entry(fileID: id, name: name, isFolder: resType == 2, size: size))
             }
-            let total = (data["total"] as? NSNumber)?.intValue ?? results.count
+            let total = (payload["total"] as? NSNumber)?.intValue ?? results.count
             if list.count < 100 || results.count >= total { break }
             page += 1
         }
@@ -284,15 +291,13 @@ final class GuangyaClient {
             body: ["fileId": fileID],
             account: false
         )
-        guard let data = json["data"] as? [String: Any] else {
-            throw GuangyaError.message("获取直链失败：\((json["msg"] as? String) ?? "未知原因")")
-        }
-        let candidates = ["signedURL", "signedUrl", "downloadUrl", "url"]
+        let payload = (json["data"] as? [String: Any]) ?? json
+        let candidates = ["signedURL", "signedUrl", "downloadUrl", "downloadURL", "url"]
         for key in candidates {
-            if let text = data[key] as? String, let url = URL(string: text), !text.isEmpty {
+            if let text = payload[key] as? String, let url = URL(string: text), !text.isEmpty {
                 return url
             }
         }
-        throw GuangyaError.message("光鸭没有返回可播放的直链")
+        throw GuangyaError.message("光鸭没有返回可播放的直链：\(errorText(json, status: 200))")
     }
 }

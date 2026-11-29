@@ -101,7 +101,7 @@ struct AddonSettingsView: View {
                 }
 
                 Section("关于") {
-                    LabeledContent("版本", value: "1.5.0")
+                    LabeledContent("版本", value: "1.5.1")
                     LabeledContent("协议", value: "Stremio Addon")
                     Text("播放内核为 libmpv（含 libbluray / libdovi / libplacebo / MoltenVK），支持 MKV、ISO 原盘、杜比视界、AV1 与 ASS 特效字幕。只提供 infoHash 的源仍需要 debrid 才能播放，列表里会标注。")
                         .font(.footnote)
