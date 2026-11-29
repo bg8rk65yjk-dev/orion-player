@@ -161,7 +161,7 @@ final class MPVPlayerController: UIViewController {
 
     private func command(_ name: String, args: [String?] = []) {
         guard let mpv else { return }
-        var all = [name]
+        var all: [String?] = [name]
         all.append(contentsOf: args)
         all.append(nil)
         var cArgs = all.map { $0.flatMap { UnsafePointer<CChar>(strdup($0)) } }
