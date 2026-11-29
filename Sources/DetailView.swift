@@ -49,7 +49,8 @@ struct DetailView: View {
                 source: source,
                 title: playingTitle,
                 contentID: current.id,
-                startAt: library.progress(for: current.id)
+                startAt: library.progress(for: current.id),
+                danmakuKeyword: current.name
             )
             .environmentObject(library)
         }

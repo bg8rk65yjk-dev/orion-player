@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AddonSettingsView: View {
     @EnvironmentObject private var store: AddonStore
+    @EnvironmentObject private var appSettings: AppSettings
 
     @State private var newManifestURL = ""
     @State private var isInstalling = false
@@ -79,6 +80,18 @@ struct AddonSettingsView: View {
                     Text("逐个测试关键域名的可达性与耗时。如果这里全部失败，说明是网络层问题，换插件没用。")
                 }
 
+                Section {
+                    Toggle("播放时加载弹幕", isOn: $appSettings.danmakuEnabled)
+                    TextField("弹弹play AppId", text: $appSettings.danmakuAppId)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("弹弹play AppSecret", text: $appSettings.danmakuAppSecret)
+                } header: {
+                    Text("弹幕")
+                } footer: {
+                    Text("弹弹play 的开放接口现在要求签名，必须填自己的 AppId/AppSecret（在 dandanplay.com 申请开放平台应用后拿到）。填好后播放会自动按片名检索弹幕；不填则只关闭弹幕，不影响播放。")
+                }
+
                 Section("一键安装推荐") {
                     ForEach(recommendations, id: \.1) { item in
                         Button(item.0) {
@@ -88,9 +101,9 @@ struct AddonSettingsView: View {
                 }
 
                 Section("关于") {
-                    LabeledContent("版本", value: "1.0.0")
+                    LabeledContent("版本", value: "1.2.0")
                     LabeledContent("协议", value: "Stremio Addon")
-                    Text("播放使用系统 AVPlayer，支持 HLS(.m3u8) 与 MP4；MKV/DTS 这类容器需要额外引入 mpv 内核，当前版本不支持。只提供 infoHash 的源需要 debrid 或 torrent 引擎才能播放，列表里会标注。")
+                    Text("播放内核为 libmpv（含 libbluray / libdovi / libplacebo / MoltenVK），支持 MKV、ISO 原盘、杜比视界、AV1 与 ASS 特效字幕。只提供 infoHash 的源仍需要 debrid 才能播放，列表里会标注。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -142,6 +155,7 @@ struct AddonSettingsView: View {
 private struct AddonRow: View {
     let addon: InstalledAddon
     @EnvironmentObject private var store: AddonStore
+    @EnvironmentObject private var appSettings: AppSettings
 
     var body: some View {
         HStack(spacing: 12) {

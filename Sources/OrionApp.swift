@@ -5,6 +5,9 @@ import AVFoundation
 struct OrionApp: App {
     @StateObject private var addonStore = AddonStore.shared
     @StateObject private var library = LibraryStore.shared
+    @StateObject private var sourceStore = SourceStore.shared
+    @StateObject private var scrapeStore = ScrapeStore.shared
+    @StateObject private var settings = AppSettings.shared
 
     init() {
         configureAudioSession()
@@ -15,6 +18,9 @@ struct OrionApp: App {
             RootView()
                 .environmentObject(addonStore)
                 .environmentObject(library)
+                .environmentObject(sourceStore)
+                .environmentObject(scrapeStore)
+                .environmentObject(settings)
                 .preferredColorScheme(.dark)
                 .task {
                     await addonStore.seedDefaultsIfNeeded()
@@ -38,6 +44,9 @@ struct RootView: View {
         TabView {
             HomeView()
                 .tabItem { Label("首页", systemImage: "house.fill") }
+
+            SourcesView()
+                .tabItem { Label("源", systemImage: "externaldrive.connected.to.line.below") }
 
             SearchView()
                 .tabItem { Label("搜索", systemImage: "magnifyingglass") }

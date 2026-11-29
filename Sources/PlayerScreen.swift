@@ -7,6 +7,9 @@ struct PlayerScreen: View {
     let contentID: String
     let startAt: Double
     var httpHeaders: [String: String] = [:]
+    var danmakuKeyword: String? = nil
+    var danmakuEpisode: Int? = nil
+    var danmakuIsEpisode: Bool = false
 
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
@@ -14,6 +17,12 @@ struct PlayerScreen: View {
     @State private var position: Double = 0
     @State private var duration: Double = 0
     @State private var finished = false
+    @State private var anchorDate = Date()
+
+    @State private var comments: [DanmakuComment] = []
+    @State private var danmakuOn = AppSettings.shared.danmakuEnabled
+    @State private var danmakuError: String?
+    @State private var loadingDanmaku = false
 
     var body: some View {
         ZStack {
@@ -27,6 +36,7 @@ struct PlayerScreen: View {
                     onProgress: { pos, total in
                         position = pos
                         duration = total
+                        anchorDate = Date()
                     },
                     onFinish: {
                         finished = true
@@ -34,6 +44,11 @@ struct PlayerScreen: View {
                     }
                 )
                 .ignoresSafeArea()
+
+                if danmakuOn && !comments.isEmpty {
+                    DanmakuOverlay(comments: comments, position: position, anchorDate: anchorDate, playing: true)
+                        .ignoresSafeArea()
+                }
             } else {
                 VStack(spacing: 14) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -64,14 +79,33 @@ struct PlayerScreen: View {
                     }
 
                     Spacer()
+
+                    Button {
+                        toggleDanmaku()
+                    } label: {
+                        Image(systemName: danmakuOn ? "text.bubble.fill" : "text.bubble")
+                            .padding(10)
+                            .background(.ultraThinMaterial, in: Circle())
+                            .foregroundStyle(danmakuOn ? .orange : .white)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
+
+                if let danmakuError {
+                    Text(danmakuError)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .padding(8)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .padding(.top, 4)
+                }
 
                 Spacer()
             }
         }
         .statusBarHidden(true)
+        .task { await loadDanmakuIfNeeded() }
         .onDisappear {
             let seconds = finished ? 0 : position
             if seconds > 1, duration > 0 {
@@ -81,8 +115,7 @@ struct PlayerScreen: View {
     }
 
     private var timeText: String {
-        let total = duration > 0 ? duration : 0
-        return "\(format(position)) / \(format(total))"
+        "\(format(position)) / \(format(duration))"
     }
 
     private func format(_ seconds: Double) -> String {
@@ -92,6 +125,40 @@ struct PlayerScreen: View {
         let m = (total % 3600) / 60
         let s = total % 60
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
+    }
+
+    @MainActor
+    private func toggleDanmaku() {
+        danmakuOn.toggle()
+        AppSettings.shared.danmakuEnabled = danmakuOn
+        if danmakuOn && comments.isEmpty {
+            Task { await loadDanmakuIfNeeded() }
+        }
+    }
+
+    @MainActor
+    private func loadDanmakuIfNeeded() async {
+        guard danmakuOn, comments.isEmpty, !loadingDanmaku else { return }
+        guard AppSettings.shared.danmakuReady else {
+            danmakuError = "填了弹弹play AppId/AppSecret 才能拉弹幕（设置 → 弹幕）"
+            return
+        }
+        let keyword = (danmakuKeyword ?? title).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return }
+
+        loadingDanmaku = true
+        danmakuError = nil
+        defer { loadingDanmaku = false }
+
+        do {
+            let parsed = MetadataSearch.parse(filename: keyword)
+            let searchKeyword = parsed.title.isEmpty ? keyword : parsed.title
+            let episode = danmakuEpisode ?? parsed.episode
+            let isEpisode = danmakuIsEpisode || parsed.isEpisode
+            comments = try await DanmakuService.fetch(keyword: searchKeyword, episode: episode, isEpisode: isEpisode)
+        } catch {
+            danmakuError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
     }
 }
 
