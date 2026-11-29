@@ -263,6 +263,8 @@ struct SourceBrowserView: View {
     @State private var matching: RemoteEntry?
     @State private var webdav: WebDAVClient?
     @State private var emby: EmbyClient?
+    @State private var scrapeStatus: String?
+    @State private var scraping = false
 
     var body: some View {
         NavigationStack {
@@ -301,6 +303,17 @@ struct SourceBrowserView: View {
                     Button("关闭") { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    if scraping {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button {
+                            Task { await scrapeAll() }
+                        } label: {
+                            Image(systemName: "sparkles")
+                        }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Task { await reload() }
                     } label: {
@@ -309,8 +322,17 @@ struct SourceBrowserView: View {
                 }
             }
             .safeAreaInset(edge: .top) {
-                if let errorText, !entries.isEmpty {
-                    ErrorBanner(text: errorText).padding(.horizontal, 16)
+                VStack(spacing: 6) {
+                    if let scrapeStatus {
+                        Text(scrapeStatus)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                    }
+                    if let errorText, !entries.isEmpty {
+                        ErrorBanner(text: errorText).padding(.horizontal, 16)
+                    }
                 }
             }
             .fullScreenCover(item: $playing) { payload in
@@ -337,7 +359,50 @@ struct SourceBrowserView: View {
 
     private func row(_ entry: RemoteEntry) -> some View {
         let info = scrapeStore.info(for: source.id, path: entry.path)
-        return Button {
+        return HStack(spacing: 12) {
+            thumbnail(entry: entry, info: info)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(info?.title ?? entry.name)
+                    .font(.subheadline.weight(info == nil ? .regular : .semibold))
+                    .lineLimit(2)
+                HStack(spacing: 6) {
+                    if let info, let year = info.year {
+                        Text(year)
+                    }
+                    if entry.isDirectory {
+                        Text("文件夹")
+                    } else {
+                        Text((entry.name as NSString).pathExtension.uppercased())
+                        if let size = entry.size {
+                            Text(byteString(size))
+                        }
+                    }
+                    if info != nil {
+                        Text("已匹配").foregroundStyle(.green)
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if entry.isDirectory {
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            } else if entry.isVideo && info == nil {
+                Button {
+                    matching = entry
+                } label: {
+                    Text("匹配")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.orange.opacity(0.18), in: Capsule())
+                        .foregroundStyle(.orange)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
             if entry.isDirectory {
                 history.append(BrowseCrumb(path: path, title: currentTitle))
                 path = entry.path
@@ -345,39 +410,7 @@ struct SourceBrowserView: View {
             } else if entry.isVideo {
                 play(entry, info: info)
             }
-        } label: {
-            HStack(spacing: 12) {
-                thumbnail(entry: entry, info: info)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(info?.title ?? entry.name)
-                        .font(.subheadline.weight(info == nil ? .regular : .semibold))
-                        .lineLimit(2)
-                    HStack(spacing: 6) {
-                        if let info, let year = info.year {
-                            Text(year)
-                        }
-                        if entry.isDirectory {
-                            Text("文件夹")
-                        } else {
-                            Text((entry.name as NSString).pathExtension.uppercased())
-                            if let size = entry.size {
-                                Text(byteString(size))
-                            }
-                        }
-                        if info != nil {
-                            Text("已匹配").foregroundStyle(.green)
-                        }
-                    }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                }
-                Spacer()
-                if entry.isDirectory {
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                }
-            }
         }
-        .buttonStyle(.plain)
         .contextMenu {
             if entry.isVideo {
                 Button("手动匹配影片") { matching = entry }
@@ -479,6 +512,61 @@ struct SourceBrowserView: View {
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
         loading = false
+    }
+
+    @MainActor
+    private func scrapeAll() async {
+        scraping = true
+        scrapeStatus = nil
+        defer { scraping = false }
+
+        let videos = entries.filter { $0.isVideo }
+        guard !videos.isEmpty else {
+            scrapeStatus = "这个目录里没有可刮削的视频文件"
+            return
+        }
+
+        var success = 0
+        var failed: [String] = []
+        for entry in videos {
+            if scrapeStore.info(for: source.id, path: entry.path) != nil {
+                success += 1
+                continue
+            }
+            let parsed = MetadataSearch.parse(filename: entry.name)
+            let keyword = parsed.year.map { "\(parsed.title) \($0)" } ?? parsed.title
+            let results = await MetadataSearch.search(keyword)
+            if results.isEmpty, parsed.year != nil {
+                let retry = await MetadataSearch.search(parsed.title)
+                if let first = pick(retry, parsed: parsed) {
+                    save(first, for: entry)
+                    success += 1
+                    continue
+                }
+            }
+            if let first = pick(results, parsed: parsed) {
+                save(first, for: entry)
+                success += 1
+            } else {
+                failed.append(entry.name)
+            }
+        }
+
+        scrapeStatus = failed.isEmpty
+            ? "已匹配 \(success) 部"
+            : "已匹配 \(success) 部，\(failed.count) 部没搜到（可手动匹配）"
+    }
+
+    private func pick(_ results: [MetaSearchResult], parsed: MetadataSearch.ParsedName) -> MetaSearchResult? {
+        if parsed.isEpisode {
+            return results.first(where: { $0.type == "series" }) ?? results.first
+        }
+        return results.first(where: { $0.type == "movie" }) ?? results.first
+    }
+
+    private func save(_ result: MetaSearchResult, for entry: RemoteEntry) {
+        let info = ScrapedInfo(metaID: result.id, title: result.title, poster: result.poster, year: result.year, overview: nil, type: result.type)
+        scrapeStore.set(info, for: source.id, path: entry.path)
     }
 
     @MainActor

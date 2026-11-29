@@ -22,10 +22,43 @@ enum MetadataSearch {
         guard !trimmed.isEmpty else { return [] }
         let encoded = encode(trimmed)
 
+        // IMDb 建议接口对中文片名友好，优先用它
+        let imdb = await imdbSearch(encoded: encoded)
+        if !imdb.isEmpty { return imdb }
+
         async let movies = fetch(type: "movie", encoded: encoded)
         async let series = fetch(type: "series", encoded: encoded)
         let combined = (await movies) + (await series)
         return combined
+    }
+
+    private static func imdbSearch(encoded: String) async -> [MetaSearchResult] {
+        guard let url = URL(string: "https://v3.sg.media-imdb.com/suggestion/x/\(encoded).json") else { return [] }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["d"] as? [[String: Any]] else { return [] }
+
+        var results: [MetaSearchResult] = []
+        for item in list {
+            guard let id = item["id"] as? String, id.hasPrefix("tt") else { continue }
+            guard let title = item["l"] as? String else { continue }
+            let qid = item["qid"] as? String ?? ""
+            let type: String
+            if qid == "movie" || qid == "tvMovie" {
+                type = "movie"
+            } else if qid.contains("Series") || qid == "tvMiniSeries" {
+                type = "series"
+            } else {
+                continue
+            }
+            let year = (item["y"] as? Int).map(String.init)
+            let image = (item["i"] as? [String: Any])?["imageUrl"] as? String
+            results.append(MetaSearchResult(id: id, title: title, poster: image, year: year, type: type))
+        }
+        return results
     }
 
     private static func fetch(type: String, encoded: String) async -> [MetaSearchResult] {
