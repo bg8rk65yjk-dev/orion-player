@@ -6,6 +6,8 @@ struct AddonSettingsView: View {
     @State private var newManifestURL = ""
     @State private var isInstalling = false
     @State private var alertMessage: String?
+    @State private var diagnostics: [(String, String)] = []
+    @State private var isProbing = false
 
     private let recommendations: [(String, String)] = [
         ("Cinemeta 目录", "https://v3-cinemeta.strem.io/manifest.json"),
@@ -53,6 +55,30 @@ struct AddonSettingsView: View {
                     }
                 }
 
+                Section {
+                    Button {
+                        Task { await runDiagnostics() }
+                    } label: {
+                        HStack {
+                            if isProbing { ProgressView().controlSize(.small) }
+                            Text(isProbing ? "诊断中…" : "运行网络诊断")
+                        }
+                    }
+                    .disabled(isProbing)
+                    ForEach(Array(diagnostics.enumerated()), id: \.offset) { pair in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(pair.element.0).font(.footnote)
+                            Text(pair.element.1)
+                                .font(.caption2)
+                                .foregroundStyle(pair.element.1.contains("HTTP 200") ? .green : .orange)
+                        }
+                    }
+                } header: {
+                    Text("网络诊断")
+                } footer: {
+                    Text("逐个测试关键域名的可达性与耗时。如果这里全部失败，说明是网络层问题，换插件没用。")
+                }
+
                 Section("一键安装推荐") {
                     ForEach(recommendations, id: \.1) { item in
                         Button(item.0) {
@@ -78,6 +104,25 @@ struct AddonSettingsView: View {
             } message: {
                 Text(alertMessage ?? "")
             }
+        }
+    }
+
+    private func runDiagnostics() async {
+        isProbing = true
+        diagnostics = []
+        defer { isProbing = false }
+
+        let targets: [(String, String)] = [
+            ("Cinemeta 目录", "https://v3-cinemeta.strem.io/manifest.json"),
+            ("Torrentio 源", "https://torrentio.strem.fun/manifest.json"),
+            ("AIO Metadata", "https://aiometadata.elfhosted.com/manifest.json"),
+            ("GitHub raw（应失败）", "https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json"),
+            ("gh-proxy 代理", "https://gh-proxy.com/https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json")
+        ]
+
+        for target in targets {
+            let result = await AddonClient.shared.probe(target.1)
+            diagnostics.append((target.0, result))
         }
     }
 

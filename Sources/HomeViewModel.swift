@@ -58,7 +58,9 @@ final class HomeViewModel: ObservableObject {
             return lhs.addonName < rhs.addonName
         }
         loaded = true
-        if rows.isEmpty, store.enabledAddons.isEmpty {
+        if rows.isEmpty, let last = store.lastError {
+            errorMessage = "\(last)\n\n到「设置 → 网络诊断」看具体原因。"
+        } else if rows.isEmpty, store.enabledAddons.isEmpty {
             errorMessage = "还没有安装任何扩展。到「设置 → 扩展」添加一个清单链接，例如 https://v3-cinemeta.strem.io/manifest.json"
         } else if rows.isEmpty {
             errorMessage = "扩展已安装，但首页没取到目录。可能是网络不通，或该扩展目录为空。"

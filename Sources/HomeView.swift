@@ -65,6 +65,7 @@ struct HomeView: View {
                 }
             }
             .task {
+                await store.seedDefaultsIfNeeded()
                 await model.loadIfNeeded()
             }
         }

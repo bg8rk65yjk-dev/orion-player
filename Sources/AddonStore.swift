@@ -50,11 +50,27 @@ final class AddonStore: ObservableObject {
 
     // MARK: Mutations
 
+    /// 首次启动预置扩展。只有至少成功装上一个才标记完成，否则下次启动继续尝试。
     func seedDefaultsIfNeeded() async {
-        guard !UserDefaults.standard.bool(forKey: seededKey) else { return }
-        UserDefaults.standard.set(true, forKey: seededKey)
+        // 已经装好扩展就不再折腾；扩展列表为空时每次启动都重试，避免一次网络抖动就永久空白。
+        guard addons.isEmpty else {
+            UserDefaults.standard.set(true, forKey: seededKey)
+            return
+        }
+
+        var installed = 0
         for url in defaultManifests where !addons.contains(where: { $0.manifestURL == url }) {
-            _ = try? await add(manifestURL: url)
+            do {
+                _ = try await add(manifestURL: url)
+                installed += 1
+            } catch {
+                lastError = "预置 \(URL(string: url)?.host ?? url) 失败：\(error.localizedDescription)"
+            }
+        }
+
+        if installed > 0 {
+            UserDefaults.standard.set(true, forKey: seededKey)
+            lastError = nil
         }
     }
 
@@ -62,7 +78,7 @@ final class AddonStore: ObservableObject {
     func add(manifestURL raw: String) async throws -> InstalledAddon {
         let normalized = AddonClient.normalized(raw)
         if addons.contains(where: { $0.manifestURL == normalized }) {
-            throw AddonError.invalidURL
+            throw AddonError.alreadyInstalled
         }
         // 支持 GitHub raw 链接被墙时，自动尝试镜像（仅对 raw.githubusercontent.com 生效）
         let candidates = mirrorCandidates(for: normalized)
